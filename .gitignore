@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local FAR-Trans reproduction inputs and run artifacts
+/data/
+/hw2/RecSys-LLMs/
+/far-trans-hw2-*/
+/hw3/pilot-run/
+/hw3/full-run/
+/hw3/course-encoder-*/
+/ai-session-exports/
+*.jsonl
+*.safetensors
+generation_cache/
