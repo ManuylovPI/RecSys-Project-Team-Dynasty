@@ -35,7 +35,7 @@ class LocalGenerator:
                          'do_sample': False, 'thinking': False,
                          'context_limit': 8192}
 
-    def generate(self, prompt, max_new_tokens=160):
+    def generate(self, prompt, max_new_tokens=160, *, allowed_next_tokens=None):
         messages = [{'role': 'user', 'content': prompt}]
         text = self.tokenizer.apply_chat_template(messages, tokenize=False,
                                                   add_generation_prompt=True,
@@ -44,19 +44,28 @@ class LocalGenerator:
         n = inputs['input_ids'].shape[1]
         if n + max_new_tokens > 8192:
             raise ValueError('Prompt exceeds the fixed context budget; reduce candidate/history count')
+        options = {}
+        if allowed_next_tokens is not None:
+            def prefix_allowed_tokens(_batch_id, token_ids):
+                return allowed_next_tokens(token_ids[n:].tolist())
+
+            options['prefix_allowed_tokens_fn'] = prefix_allowed_tokens
         if self.device == 'cuda':
             self.torch.cuda.synchronize()
         started = time.perf_counter()
         with self.torch.inference_mode():
             outputs = self.model.generate(**inputs, max_new_tokens=max_new_tokens,
                                           do_sample=False,
-                                          pad_token_id=self.tokenizer.eos_token_id)
+                                          pad_token_id=self.tokenizer.eos_token_id, **options)
         if self.device == 'cuda':
             self.torch.cuda.synchronize()
         tokens = outputs[0, n:]
-        return {'text': self.tokenizer.decode(tokens, skip_special_tokens=True),
-                'input_tokens': n, 'output_tokens': len(tokens),
-                'seconds': time.perf_counter() - started}
+        result = {'text': self.tokenizer.decode(tokens, skip_special_tokens=True),
+                  'input_tokens': n, 'output_tokens': len(tokens),
+                  'seconds': time.perf_counter() - started}
+        if allowed_next_tokens is not None:
+            result['output_token_ids'] = tokens.tolist()
+        return result
 
 
 class LoggedGenerator:

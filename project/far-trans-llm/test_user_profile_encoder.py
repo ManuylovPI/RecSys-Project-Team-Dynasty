@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
+from json_weight_constraint import WeightJsonConstraint
 from user_profile_encoder import (ASSET_FIELDS, TfidfMatcher, asset_document, recommend,
                                   run, template_profile, validate_model_profile)
 from user_profile_pilot import feature_table, generate_and_log, parse_feature_weights
@@ -127,21 +128,76 @@ class JsonWeightTests(unittest.TestCase):
 
     def test_invalid_response_falls_back_with_original_text(self):
         raw = '{"1":1,"1":9}'
-        backend = Mock()
-        backend.generate.return_value = {'text': raw, 'seconds': 0.25}
-        with TemporaryDirectory() as directory:
-            log = Path(directory) / 'generations.jsonl'
+        for constraint in (None, Mock()):
+            with self.subTest(constrained=constraint is not None), TemporaryDirectory() as directory:
+                backend = Mock()
+                backend.generate.return_value = {'text': raw, 'seconds': 0.25}
+                log = Path(directory) / 'generations.jsonl'
 
-            def generate(counts):
-                return generate_and_log(backend, log, 1, 'fixture', counts, response_format='weights-json')
+                def generate(counts):
+                    return generate_and_log(backend, log, 1, 'fixture', counts,
+                                            response_format='weights-json', json_constraint=constraint)
 
-            rankings = recommend({ENERGY: 1}, TfidfMatcher(synthetic_documents()), FILLERS, generate)
-            record = json.loads(log.read_text(encoding='utf-8'))
-        self.assertEqual(rankings['llm_profile'].ranking, rankings['template'].ranking)
-        self.assertEqual(rankings['llm_profile'].fallback_reason, 'duplicate_feature_id')
-        self.assertEqual(rankings['llm_profile'].raw_response, raw)
-        self.assertEqual(record['profile_validation_error'], 'duplicate_feature_id')
-        self.assertNotIn('parsed_weights', record)
+                rankings = recommend({ENERGY: 1}, TfidfMatcher(synthetic_documents()), FILLERS, generate)
+                record = json.loads(log.read_text(encoding='utf-8'))
+                if constraint is not None:
+                    constraint.for_features.assert_called_once_with(record['feature_table'])
+                    backend.generate.assert_called_once_with(record['prompt'], max_new_tokens=192,
+                                                              allowed_next_tokens=constraint.for_features.return_value)
+                self.assertEqual(rankings['llm_profile'].ranking, rankings['template'].ranking)
+                self.assertEqual(rankings['llm_profile'].fallback_reason, 'duplicate_feature_id')
+                self.assertEqual(rankings['llm_profile'].raw_response, raw)
+                self.assertEqual(record['profile_validation_error'], 'duplicate_feature_id')
+                self.assertNotIn('parsed_weights', record)
+
+
+class JsonWeightConstraintTests(unittest.TestCase):
+    def setUp(self):
+        pieces = [*'{}":,0123456789', '{"', '":', ',"', '10', '7}', '{"1":',
+                  ',"1":', '},', ' ', '<eos>', '<alt-eos>']
+        self.vocab = {piece: index for index, piece in enumerate(pieces)}
+        self.eos_ids = [self.vocab['<eos>'], self.vocab['<alt-eos>']]
+        tokenizer = Mock(all_special_ids=self.eos_ids)
+        tokenizer.get_vocab.return_value = self.vocab
+        tokenizer.batch_decode.side_effect = lambda rows, **kwargs: [pieces[index] for (index,) in rows]
+        self.constraint = WeightJsonConstraint(tokenizer, self.eos_ids, max_features=8, max_weight=9)
+
+    def follow(self, allowed, pieces):
+        ids = []
+        for piece in pieces:
+            token_id = self.vocab[piece]
+            self.assertIn(token_id, allowed(ids), (pieces, piece))
+            ids.append(token_id)
+        return allowed(ids)
+
+    def test_multi_digit_ids_and_unique_keys(self):
+        allowed = self.constraint.for_features({'1', '10'})
+        after_first = self.follow(allowed, ['{"1":', '9'])
+        self.assertNotIn(self.vocab[',"1":'], after_first)
+        after_shared_prefix = self.follow(allowed, ['{"1":', '9', ',"', '1'])
+        self.assertEqual(after_shared_prefix, [self.vocab['0']])
+        self.assertEqual(self.follow(allowed, ['{"1":', '9', ',"', '1', '0', '":', '7}']), self.eos_ids)
+        self.assertEqual(self.follow(allowed, ['{"', '10', '":', '7}']), self.eos_ids)
+
+    def test_only_complete_nonempty_object_allows_eos(self):
+        allowed = self.constraint.for_features({'1'})
+        for pieces in ([], ['{'], ['{"1":'], ['{"1":', '7']):
+            with self.subTest(pieces=pieces):
+                self.assertTrue(set(self.eos_ids).isdisjoint(self.follow(allowed, pieces)))
+        self.assertNotIn(self.vocab['}'], self.follow(allowed, ['{']))
+        self.assertNotIn(self.vocab['},'], self.follow(allowed, ['{"1":', '7']))
+        self.assertEqual(self.follow(allowed, ['{"1":', '7}']), self.eos_ids)
+
+    def test_weights_and_object_size_are_bounded(self):
+        allowed = self.constraint.for_features(set('123456789'))
+        weights = self.follow(allowed, ['{"1":'])
+        self.assertTrue({self.vocab[weight] for weight in '123456789'} <= set(weights))
+        self.assertTrue({self.vocab['0'], self.vocab['10'], self.vocab[' ']}.isdisjoint(weights))
+        pieces = ['{"1":', '1']
+        for key in '2345678':
+            pieces.extend([',"', key, '":', '1'])
+        self.assertEqual(self.follow(allowed, pieces), [self.vocab['}']])
+        self.assertEqual(self.follow(allowed, [*pieces, '}']), self.eos_ids)
 
 
 class SyntheticRunTests(unittest.TestCase):
