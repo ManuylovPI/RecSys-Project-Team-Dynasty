@@ -9,7 +9,9 @@ the published ISIN tie-break and popularity fallback.
 
 ## Clean-checkout commands
 
-Use Python 3.11+ (the original run used 3.12.12), `unzip`, and `shasum`.
+Use **CPython 3.12.12**, `unzip`, and `shasum`. The checksum is sensitive to
+floating-point accumulation in the published scorer: Python 3.11 did not
+reproduce the frozen rankings. Set `PYTHON` to the path to CPython 3.12.12.
 No Python dependencies or model weights are required. Obtain the instructor's
 `FAR_Trans_FKN_Final.zip` and the [official FAR-Trans data](https://researchdata.gla.ac.uk/1658/).
 Set the paths below to the instructor's ZIP and the extracted data directory
@@ -20,14 +22,16 @@ and `close_prices.csv`. Run from the checkout root:
 set -eu
 ARCHIVE=/absolute/path/to/FAR_Trans_FKN_Final.zip
 DATA=/absolute/path/to/FAR-Trans
+PYTHON=/absolute/path/to/python3.12
+"$PYTHON" -B -c 'import platform, sys; assert platform.python_implementation() == "CPython" and sys.version_info[:3] == (3, 12, 12), sys.version'
 mkdir -p .local outputs
 unzip -n "$ARCHIVE" -d .local
 PACKAGE=.local/FAR_Trans_FKN_Final
 
-python3 -B reconstruct_fkn_development_protocol.py --data "$DATA" --starter "$PACKAGE/far_trans_starter"
-python3 -B prepare_fkn_ranking_inputs.py --archive "$ARCHIVE" --package "$PACKAGE" --data "$DATA" \
+"$PYTHON" -B reconstruct_fkn_development_protocol.py --data "$DATA" --starter "$PACKAGE/far_trans_starter"
+"$PYTHON" -B prepare_fkn_ranking_inputs.py --archive "$ARCHIVE" --package "$PACKAGE" --data "$DATA" \
   --output outputs/fkn_ranking_protocol.json > outputs/fkn_ranking_protocol_receipt.json
-python3 -B run_submission_centroid.py --protocol outputs/fkn_ranking_protocol.json --data "$DATA" \
+"$PYTHON" -B run_submission_centroid.py --protocol outputs/fkn_ranking_protocol.json --data "$DATA" \
   --starter "$PACKAGE/far_trans_starter" --output outputs/fkn_final_centroid
 shasum -a 256 -c <<'CHECKSUM'
 6e5b4697c62d137ee51f95d7790b77908584f2632fe8a13cc7fa449a0c19c871  outputs/fkn_final_centroid/predictions.csv
