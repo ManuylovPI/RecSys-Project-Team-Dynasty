@@ -227,3 +227,14 @@ data/
 outputs/
 materials/
 *.jsonl
+
+# Local-only experiment evidence, data, model snapshots and native exports
+outputs/
+data/
+models/
+.local/
+session_exports/
+*.jsonl
+*.safetensors
+*.gguf
+.DS_Store
