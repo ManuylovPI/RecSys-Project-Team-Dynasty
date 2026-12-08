@@ -241,6 +241,9 @@ materials/
 *.jsonl
 
 # Local-only experiment evidence, data, model snapshots and native exports
+FAR_Trans_FKN_Final.zip
+FAR-Trans.zip
+predictions.csv
 outputs/
 data/
 models/
