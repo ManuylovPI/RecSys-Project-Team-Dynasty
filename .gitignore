@@ -221,6 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.venv/
+*.pyc
+data/
+outputs/
+materials/
+*.jsonl
 
 # Local-only experiment evidence, data, model snapshots and native exports
 outputs/
