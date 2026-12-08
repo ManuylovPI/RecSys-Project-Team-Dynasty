@@ -11,6 +11,7 @@ import sys
 from time import perf_counter
 import traceback
 
+from json_weight_constraint import WeightJsonConstraint
 from runtime import LocalGenerator
 from user_profile_encoder import (PROFILE_LENGTH, GeneratedProfile, evaluate_profiles,
                                   prepare_run, starter, template_profile)
@@ -104,16 +105,22 @@ def parse_feature_weights(text, features):
     return weights
 
 
-def generate_and_log(backend, path, ordinal, user_id, counts, *, response_format='tokens'):
+def generate_and_log(backend, path, ordinal, user_id, counts, *, response_format='tokens',
+                     json_constraint=None):
     features = feature_table(counts) if response_format == 'weights-json' else None
     prompt = weight_prompt(features) if features is not None else profile_prompt(counts)
     record = {'protocol_position': ordinal, 'user_id': user_id,
-              'started_utc': datetime.now(timezone.utc).isoformat(), 'prompt': prompt}
+              'started_utc': datetime.now(timezone.utc).isoformat(), 'prompt': prompt,
+              'decoding': 'constrained_json' if json_constraint is not None else 'unconstrained',
+              'max_new_tokens': GENERATION_LIMITS[response_format]}
     if features is not None:
         record['feature_table'] = features
     started = perf_counter()
     try:
-        record['response'] = backend.generate(prompt, max_new_tokens=GENERATION_LIMITS[response_format])
+        options = {}
+        if json_constraint is not None:
+            options['allowed_next_tokens'] = json_constraint.for_features(features)
+        record['response'] = backend.generate(prompt, max_new_tokens=record['max_new_tokens'], **options)
         text = record['response']['text']
         if features is None:
             return text
@@ -143,9 +150,13 @@ def main():
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--allow-download', action='store_true')
     parser.add_argument('--profile-format', choices=GENERATION_LIMITS, default='tokens')
+    parser.add_argument('--constrained-json', action='store_true',
+                        help='Constrain token generation when using --profile-format weights-json')
     parser.add_argument('--full-cohort', action='store_true',
                         help='Use the complete reference protocol instead of its first five users')
     args = parser.parse_args()
+    if args.constrained_json and args.profile_format != 'weights-json':
+        parser.error('--constrained-json requires --profile-format weights-json')
 
     started = perf_counter()
     output_dir = args.output_dir
@@ -160,6 +171,7 @@ def main():
            'command': subprocess.list2cmdline([sys.executable, *sys.argv]),
            'model': MODEL, 'revision': REVISION, 'allow_download': args.allow_download,
            'profile_format': args.profile_format, 'max_new_tokens': GENERATION_LIMITS[args.profile_format],
+           'decoding': 'constrained_json' if args.constrained_json else 'unconstrained',
            'do_sample': False, 'thinking': False}
     starter.json_file(manifest_path, run)
 
@@ -179,6 +191,13 @@ def main():
         backend = LocalGenerator(MODEL, REVISION, device='cuda', allow_download=args.allow_download)
         run['model_load_seconds'] = perf_counter() - load_started
         run['runtime'] = backend.metadata
+        constraint = None
+        if args.constrained_json:
+            run['phase'] = 'constraint_setup'
+            constraint = WeightJsonConstraint(backend.tokenizer, backend.model.generation_config.eos_token_id,
+                                              max_features=MAX_FEATURES, max_weight=MAX_WEIGHT)
+            run['json_constraint'] = {'max_features': MAX_FEATURES, 'max_weight': MAX_WEIGHT,
+                                      'eos_token_ids': constraint.eos_token_ids}
         run['phase'] = 'evaluate'
         starter.json_file(manifest_path, run)
 
@@ -186,7 +205,7 @@ def main():
 
         def generator_for_user(uid):
             return partial(generate_and_log, backend, generation_log, positions[uid], uid,
-                           response_format=args.profile_format)
+                           response_format=args.profile_format, json_constraint=constraint)
 
         metrics = evaluate_profiles(args.data_dir, protocol, output_dir, generator_for_user=generator_for_user,
                                     response_source=f'{MODEL}@{REVISION}')
@@ -216,6 +235,7 @@ def main():
         metrics['elapsed_seconds'] = run['elapsed_seconds']
         metrics['generation_seconds_total'] = run['generation_seconds_total']
         metrics['profile_format'] = args.profile_format
+        metrics['decoding'] = run['decoding']
         starter.json_file(output_dir / 'metrics.json', metrics)
         print(f'{run["real_calls_with_response"]} calls | {run["profiles_passed_validation"]} valid profiles | '
               f'{run["top10_lists_changed"]} changed Top-10 lists')
