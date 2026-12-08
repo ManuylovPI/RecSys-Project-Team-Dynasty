@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local-only experiment evidence, data, model snapshots and native exports
+outputs/
+data/
+models/
+.local/
+session_exports/
+*.jsonl
+*.safetensors
+*.gguf
+.DS_Store
