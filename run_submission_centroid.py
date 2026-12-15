@@ -11,12 +11,14 @@ from time import perf_counter
 
 from development_check import COMMIT, ROOT, sha
 from encoder import FIELDS, TextQueryScorer, asset_text, normalize
-from run import check_protocol, load, save, starter_at
+from run import check_protocol, load, starter_at
 
 METHOD = 'original_text_cbf_7fields'
 DEV_HASH = '50efd4aeb415ba6f0c66dd0793a7c2033cdc32a42b86b58eebbca3e81eaf3417'
 ENCODER_HASH = 'db7f05f4984d01dd6f895abbe6dc8ba2452cb2c04be67a035215f4da126643d3'
 STARTER_HASH = 'c19b21adeb824737d09835fb5b8818e2d310fee83e5af909eaf8897ea1705b24'
+GSB_V2_PROTOCOL_ID = 'far-trans-gsb-fkn-final-433-v1'
+OFFICIAL_USER_COUNTS = {None: 500, GSB_V2_PROTOCOL_ID: 433}
 
 
 def require(condition, message):
@@ -60,8 +62,11 @@ def main():
     require(date.fromisoformat(cutoff).isoformat() == cutoff, 'Use an ISO cutoff date')
     require(protocol['k'] == 10 and protocol['exclude_seen'] is False,
             'The frozen method ranks the full eligible universe with repeats allowed')
+    protocol_id = protocol.get('protocol_id')
+    require(protocol_id in OFFICIAL_USER_COUNTS, 'Unsupported ranking protocol')
+    expected_users = 100 if args.regression else OFFICIAL_USER_COUNTS[protocol_id]
     require(isinstance(users, list) and all(isinstance(u, str) and u for u in users)
-            and len(users) == len(set(users)) == (100 if args.regression else 500), 'Invalid frozen users')
+            and len(users) == len(set(users)) == expected_users, 'Invalid frozen users')
     require(isinstance(eligible, list) and all(isinstance(i, str) and i for i in eligible)
             and len(eligible) == len(set(eligible)) >= 10, 'Invalid frozen eligible universe')
     if args.regression:
@@ -110,6 +115,7 @@ def main():
     freeze = ROOT / 'SUBMISSION_METHOD_FREEZE.md'
     result = {'mode': 'development_regression' if args.regression else 'prediction_generation',
               'method': METHOD, 'commit_for_encoder': COMMIT, 'cutoff': cutoff,
+              'protocol_id': protocol_id, 'python_version': sys.version,
               'users': len(users), 'eligible_assets': len(eligible), 'prediction_rows': 10 * len(users),
               'population_with_no_eligible_buy_history': no_history, 'popularity_fallbacks': fallbacks,
               'preparation_seconds': preparation, 'generation_seconds': generation, 'csv_write_seconds': writing,
@@ -119,8 +125,9 @@ def main():
               'inputs': {str(p): sha(p) for p in (metadata_file, args.data / 'transactions.csv')},
               'regressions': regressions, 'cwd': str(Path.cwd()), 'argv': sys.orig_argv,
               'command': shlex.join(sys.orig_argv)}
-    save(args.output / 'prediction_freeze.json', result)
-    print(json.dumps(result, indent=2))
+    receipt = json.dumps(result, indent=2)
+    (args.output / 'prediction_freeze.json').write_text(receipt + '\n', encoding='utf-8')
+    print(receipt)
 
 
 if __name__ == '__main__':

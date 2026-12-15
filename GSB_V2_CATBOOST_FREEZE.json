@@ -1,0 +1,41 @@
+{
+  "method": "catboost_ranker",
+  "protocol_id": "far-trans-gsb-fkn-final-433-v1",
+  "cutoff": "2021-09-01",
+  "decision": {
+    "selection_rule": "Highest predeclared equal-weight mean nDCG@10 across the two 60-day development windows",
+    "comparison_scope": "Development comparison on previously used periods",
+    "equal_weight_mean_ndcg_at_10": {
+      "catboost_ranker": 0.5391698433121952,
+      "rrf_latest_buy_w0.75": 0.5355961313499344,
+      "latest_buy": 0.5269595019524513
+    },
+    "catboost_paired_gain_vs_latest_buy": [
+      {"cutoff": "2021-05-01", "evaluated_users": 567, "gain": 0.004722193619868926},
+      {"cutoff": "2021-07-01", "evaluated_users": 397, "gain": 0.01969848909961905}
+    ]
+  },
+  "inputs": {
+    "model": {
+      "path": "outputs/repeat_buy_catboost/model.cbm",
+      "sha256": "de182175103f211f2aa288945ddbf6305173b6761f662f2c433a662af5c17940"
+    },
+    "training_config": {
+      "path": "outputs/repeat_buy_catboost/run_config.json",
+      "sha256": "396aa84c9c57f0ded6b5f5d783ec96fcb8e3e3c1bd3111cc2162b71cbf84be46"
+    },
+    "development_run_config": {
+      "path": "outputs/gsb_style_development/run_config.json",
+      "sha256": "d8741df561f86fde9024916ba7acb4218fd7450d28660565e8426a06f3596cc4"
+    },
+    "development_metrics": {
+      "path": "outputs/gsb_style_development/metrics.json",
+      "sha256": "c5a3d72f1440b365dd2dee112e445d61f556132ac9e53b8edc8f444cdd190ecd"
+    },
+    "ranking_protocol": {
+      "path": "outputs/gsb_v2_centroid/ranking_protocol.json",
+      "sha256": "57a859d1707a8e2fe149718cd24981dffa2e97217ab200fab6e12a05f94b668b"
+    },
+    "ranking_receipt": {"path": "outputs/gsb_v2_centroid/ranking_protocol_receipt.json"}
+  }
+}

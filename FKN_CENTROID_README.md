@@ -1,4 +1,4 @@
-# Reproduce the Dynasty FKN centroid submission
+# Reproduce the Dynasty centroid
 
 The frozen method is [`original_text_cbf_7fields`](SUBMISSION_METHOD_FREEZE.md).
 It uses the published Session 2 Encoder at
@@ -7,7 +7,83 @@ The seven-field TF-IDF corpus is fitted on all eligible assets. Each user's
 centroid weights asset vectors by strictly past Buy counts. Ranking preserves
 the published ISIN tie-break and popularity fallback.
 
-## Clean-checkout commands
+## GSB v2 on PowerShell
+
+Run from the checkout root. The commands use the local Codex CPython 3.12.14.
+Set `$python` to another CPython 3.12 executable if needed. Keep the recorded
+Python build when reproducing the CSV digest. The earlier FKN digest below was
+produced with CPython 3.12.12.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$python = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
+$package = (Resolve-Path -LiteralPath '..\work\gsb-final-planning\gsb\FAR_Trans_GSB_Final_433_v2').Path
+$archive = (Resolve-Path -LiteralPath '..\work\gsb-final-planning\FAR_Trans_GSB_Final_433_v2.zip').Path
+$data = (Resolve-Path -LiteralPath '..\recsys-session3\data\FAR-Trans').Path
+$starter = Join-Path $package 'far_trans_starter'
+$evaluator = Join-Path $package 'fkn_final_evaluate.py'
+$run = Join-Path $PWD.Path 'outputs\gsb_v2_centroid'
+$ranking = Join-Path $run 'ranking_protocol.json'
+$submission = Join-Path $run 'submission'
+$predictions = Join-Path $submission 'predictions.csv'
+
+function Invoke-GsbPython {
+    & $python -B @args
+    if ($LASTEXITCODE -ne 0) { throw "Python exited with code $LASTEXITCODE." }
+}
+
+Invoke-GsbPython -c "import sys; assert sys.implementation.name == 'cpython' and sys.version_info[:2] == (3, 12), sys.version"
+if (Test-Path -LiteralPath $run) { throw "Choose a fresh run directory. $run already exists." }
+New-Item -ItemType Directory -Path $run -Force | Out-Null
+$commit = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Unable to record the source commit.' }
+[IO.File]::WriteAllText("$run\source_commit.txt", "$commit`n")
+git diff --binary "--output=$run\worktree.patch" HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Unable to record the worktree diff.' }
+
+if (-not (Test-Path -LiteralPath 'outputs\session2_seed42\protocol.json')) {
+    Invoke-GsbPython reconstruct_fkn_development_protocol.py --data $data --starter $starter
+}
+$receipt = Invoke-GsbPython prepare_fkn_ranking_inputs.py --archive $archive --package $package --data $data --output $ranking
+[IO.File]::WriteAllLines("$run\ranking_protocol_receipt.json", [string[]]$receipt)
+
+$referenceCsv = Join-Path $package 'reference_metrics\predictions.csv'
+$reference = Invoke-GsbPython $evaluator --data-dir $data --predictions $referenceCsv --method latest_buy
+[IO.File]::WriteAllLines("$run\latest_buy_evaluation.json", [string[]]$reference)
+$referenceResult = ConvertFrom-Json -InputObject ($reference -join "`n")
+if ($referenceResult.metrics.users -ne 433 -or
+    [Math]::Abs($referenceResult.metrics.ndcg_at_10 - 0.5017324973355878) -gt 1e-12) {
+    throw 'The latest_buy score does not match the official reference.'
+}
+
+Invoke-GsbPython run_submission_centroid.py --protocol $ranking --data $data --starter $starter --output $submission
+if (@(Import-Csv -LiteralPath $predictions).Count -ne 4330) { throw 'Expected 4,330 data rows.' }
+$digest = (Get-FileHash -LiteralPath $predictions -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText("$run\predictions.sha256", "$digest  submission/predictions.csv`n")
+Write-Output $digest
+
+$official = Invoke-GsbPython $evaluator --data-dir $data --predictions $predictions
+[IO.File]::WriteAllLines("$run\official_evaluation.json", [string[]]$official)
+if ((ConvertFrom-Json -InputObject ($official -join "`n")).predictions_sha256 -cne $digest) {
+    throw 'The evaluator scored a different CSV digest.'
+}
+```
+
+| Run artifact | Path |
+|---|---|
+| Ranking inputs and validation | `outputs/gsb_v2_centroid/ranking_protocol.json`, `outputs/gsb_v2_centroid/ranking_protocol_receipt.json` |
+| Run configuration, fallback counts and CSV hash | `outputs/gsb_v2_centroid/submission/prediction_freeze.json` |
+| Exact submission and SHA-256 | `outputs/gsb_v2_centroid/submission/predictions.csv`, `outputs/gsb_v2_centroid/predictions.sha256` |
+| Reference evaluator output | `outputs/gsb_v2_centroid/latest_buy_evaluation.json` |
+| Submission evaluator output | `outputs/gsb_v2_centroid/official_evaluation.json` |
+| Source version for an uncommitted run | `outputs/gsb_v2_centroid/source_commit.txt`, `outputs/gsb_v2_centroid/worktree.patch` |
+
+The June development evaluation window is `[2021-06-01, 2021-07-01)`.
+The GSB window is `[2021-09-01, 2021-10-31)`. The preparation receipt records
+the eight shared IDs as an aggregate count and all 433 official IDs are ranked
+in `users.txt` order. Only strictly pre-cutoff events contribute to the centroid.
+
+## Earlier 500-user FKN reproduction
 
 Use **CPython 3.12.12**, `unzip`, and `shasum`. The checksum is sensitive to
 floating-point accumulation in the published scorer: Python 3.11 did not
